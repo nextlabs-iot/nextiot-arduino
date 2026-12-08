@@ -1,0 +1,89 @@
+{
+  "key": "nextiot-arduino",
+  "name": "NextIoT for Arduino",
+  "version": "0.6.1",
+  "framework": "arduino",
+  "description": "Connects ESP32, ESP8266, Raspberry Pi Pico W and Arduino UNO R4 WiFi devices to NextIoT with one object: timestamped data over HTTPS or MQTT, dashboard controls and commands, device logs, remote settings, setup without code changes, deep sleep, and signed updates over the air. The same library works with any NextIoT and needs no other library; the same code also comes as separate modules (NextIoT Core, Control, MQTT, OTA, Setup, Radio). Updates over the air and deep sleep are for ESP32 and ESP8266; the phone setup page is not on the UNO R4.",
+  "platforms": [
+    "esp32",
+    "esp8266",
+    "rp2040-pico-w",
+    "rp2350-pico-2-w",
+    "uno-r4-wifi"
+  ],
+  "dependencies": [],
+  "compatibility": {
+    "arduino_esp32": ">=3.0",
+    "arduino_esp8266": ">=3.1",
+    "arduino_pico": ">=6.5",
+    "arduino_renesas_uno": ">=1.6"
+  },
+  "examples": [
+    {
+      "key": "SendData",
+      "title": "Send data",
+      "description": "Wi-Fi, time zone and sensor values every 30 seconds: the smallest NextIoT sketch.",
+      "path": "examples/SendData"
+    },
+    {
+      "key": "DashboardControls",
+      "title": "Dashboard controls",
+      "description": "Switches drive pins with bindOutput(); sliders and buttons run your own commands; the state is reported back.",
+      "path": "examples/DashboardControls"
+    },
+    {
+      "key": "OfflineBuffer",
+      "title": "Timestamps and offline buffer",
+      "description": "Readings keep the time they were measured and wait on the device while the server is unreachable.",
+      "path": "examples/OfflineBuffer"
+    },
+    {
+      "key": "Mqtt",
+      "title": "MQTT",
+      "description": "Data and commands over one MQTT connection instead of HTTPS requests.",
+      "path": "examples/Mqtt"
+    },
+    {
+      "key": "Logs",
+      "title": "Device logs",
+      "description": "Debug, info, warning and error lines on the device's Logs tab.",
+      "path": "examples/Logs"
+    },
+    {
+      "key": "RemoteConfig",
+      "title": "Settings from the console",
+      "description": "Change intervals and thresholds with the set_config command, no new firmware.",
+      "path": "examples/RemoteConfig"
+    },
+    {
+      "key": "OtaUpdate",
+      "title": "Updates over the air",
+      "description": "Signed over-the-air updates with automatic rollback on ESP32.",
+      "path": "examples/OtaUpdate"
+    },
+    {
+      "key": "OneFirmwareManyDevices",
+      "title": "One firmware for many devices",
+      "description": "Set each device up over Serial or from a phone; one .bin serves the whole fleet.",
+      "path": "examples/OneFirmwareManyDevices"
+    },
+    {
+      "key": "DeepSleep",
+      "title": "Battery and deep sleep",
+      "description": "Wake, measure, send and sleep; updates are checked at the project's interval across sleeps.",
+      "path": "examples/DeepSleep"
+    },
+    {
+      "key": "VerifiedServer",
+      "title": "Verified server (CA)",
+      "description": "When a CA certificate is needed, where to get it, and how to use it.",
+      "path": "examples/VerifiedServer"
+    },
+    {
+      "key": "RadioLink",
+      "title": "Radio sensors (ESP-NOW)",
+      "description": "Check the encrypted ESP-NOW sensor protocol on this board: self-test, MAC and send slot. Links none of the HTTPS client.",
+      "path": "examples/RadioLink"
+    }
+  ]
+}
