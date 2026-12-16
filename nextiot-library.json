@@ -1,7 +1,7 @@
 {
   "key": "nextiot-arduino",
   "name": "NextIoT for Arduino",
-  "version": "0.6.1",
+  "version": "0.7.0",
   "framework": "arduino",
   "description": "Connects ESP32, ESP8266, Raspberry Pi Pico W and Arduino UNO R4 WiFi devices to NextIoT with one object: timestamped data over HTTPS or MQTT, dashboard controls and commands, device logs, remote settings, setup without code changes, deep sleep, and signed updates over the air. The same library works with any NextIoT and needs no other library; the same code also comes as separate modules (NextIoT Core, Control, MQTT, OTA, Setup, Radio). Updates over the air and deep sleep are for ESP32 and ESP8266; the phone setup page is not on the UNO R4.",
   "platforms": [

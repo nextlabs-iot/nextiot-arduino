@@ -109,8 +109,8 @@ project (for example in `lib/`):
 platform = espressif8266
 board = nodemcuv2
 framework = arduino
-lib_deps = https://github.com/nextlabs-iot/nextiot-arduino.git#0.6.1
-; or: lib_deps = file://lib/nextiot-arduino-0.6.1.zip
+lib_deps = https://github.com/nextlabs-iot/nextiot-arduino.git#0.7.0
+; or: lib_deps = file://lib/nextiot-arduino-0.7.0.zip
 ```
 
 ESP32 needs Arduino-ESP32 3.x. PlatformIO's own `espressif32` platform still
@@ -227,7 +227,7 @@ the UNO R4):
 | Server URL, device ID, secret | constructor, Serial, phone | `server_url`, `device_id`, `device_secret` |
 | CA for the server | `setCACert()`, Serial, phone, Certificates page | `ca_pem` |
 | CA for the MQTT broker | `useMqtt(..., ca)`, Certificates page | `mqtt_ca` |
-| Wi-Fi network and password | `setWifi()`, Serial, phone | `wifi_ssid`, `wifi_password` |
+| Wi-Fi network and password | `setWifi()`, Serial, phone, `set_wifi` command | `wifi_ssid`, `wifi_password` (`wifi_setup`, `wifi_sketch`, `wifi_trial`, `wifi_prev_*`) |
 | Settings from the console | `set_config` command | `config` |
 | Output states | `bindOutput(..., restoreOnBoot = true)` | `o_<key>` |
 | Update signing key, check interval, pending boot | the update client | `ota_*` |
@@ -240,10 +240,17 @@ The rule for every value given in the sketch:
 So a sketch with `""` works on any device that was set up once, and one
 firmware serves a whole fleet (section 15).
 
-The Wi-Fi password is the one exception: it goes with its network. When the
-sketch names a network, its password is used as given, and `""` (or none)
-means an open network, never "the saved password". Only `setWifi("", "")`
-uses the saved network and its password.
+Wi-Fi is the exception, twice:
+
+- **A network set on the device wins over the sketch's.** One set over
+  Serial, on the phone page or with the `set_wifi` command stays after a
+  restart, so Wi-Fi changes without new firmware. Firmware whose
+  `setWifi()` names a different network wins again: the newest change
+  counts. (Only a fingerprint of the sketch's network is saved to tell.)
+- **The password goes with its network.** When the sketch's network is used,
+  its password is used as given, and `""` (or none) means an open network,
+  never "the saved password". `setWifi("", "")` uses the saved network and
+  its password.
 
 ## 6. Connecting: Wi-Fi, HTTP(S) or MQTT
 
@@ -260,6 +267,16 @@ An open network (no password) needs no password argument:
 ```cpp
 iot.setWifi("Cafe Guest");      // same as setWifi("Cafe Guest", "")
 ```
+
+To move a device to another network from the console, opt in with
+`allowRemoteWifi()` and send the `set_wifi` command,
+`{"ssid": "Office 2", "password": "..."}`. The device saves it and restarts
+on it. If it cannot join it within 90 s it goes back to the network it had
+and logs a warning, so a mistyped password never leaves it out of reach.
+`switchWifi(ssid, password)` does the same from the sketch. Note that a
+command's value is kept in the console's command history.
+
+`wifiRssi()` is the signal in dBm (0 while not connected).
 
 ### HTTP(S) or MQTT
 
@@ -286,6 +303,15 @@ broker leaves readings in the outbox. Opt in to fallback explicitly:
 ```cpp
 iot.setHttpFallback(true);  // before begin(): telemetry AND command polling
 ```
+
+HTTPS takes over only once MQTT has been out of reach for 30 s: a broker
+restart is usually over by then, and an HTTPS request is a 2 to 4 s TLS
+handshake inside `loop()`. Reconnects wait 5 s, doubling up to 60 s while
+attempts fail. When the broker keeps closing the connection seconds after it
+opens (three times in a row), another client is almost always using the same
+device ID: the broker lets only one session per ID live. The device says so
+in `lastError()` and on the Logs tab, and backs off the same way. Give every
+device its own ID.
 
 Fallback does not change logs, time, command acknowledgements or OTA: these
 still need the HTTP(S) server URL. `mqttError()` and `mqttState()` preserve
@@ -460,16 +486,27 @@ What cannot be sent waits on the device (in RAM by default) and goes out
 with the next `send()`, or by itself from `loop()` every 30 s after a failed
 send, oldest first, in batches.
 
+The outbox keeps readings compact: each metric name and unit once, and per
+reading its time and values, about 140 bytes for ten values (as JSON they
+were about 430). An hour of readings every 10 s (360) takes about 50 KB on an
+ESP32. Whatever `setQueueSize()` allows, the oldest unsent reading goes when
+free memory falls below 48 KB (ESP32, Pico), 16 KB (ESP8266) or 4 KB (UNO
+R4), so a long outage never starves TLS or the sketch. Size the outbox by
+time: `setQueueSize(3600 / intervalSeconds)` keeps an hour.
+
 ```cpp
 iot.setQueueSize(200);                       // readings kept (default 50; the oldest are dropped)
 iot.add("level_cm", 112.4, time(nullptr));   // a separate reading at its own time
 Serial.println(iot.queued());                // readings waiting
 iot.setQueuePersistence(true);               // before begin(): flash outbox survives restart
-Serial.println(iot.droppedSamples());         // queue overflow / oversized samples / explicit discards
+Serial.println(iot.droppedSamples());         // queue overflow / low memory / oversized samples / explicit discards
+Serial.println(iot.outboxBytes());            // about how much RAM the waiting readings take
 ```
 
 - `add(key, value)` adds to the reading being built now; it is stamped when
-  the first value of it is added.
+  the first value of it is added. Taken before the clock is set (a device
+  that starts offline), it gets its real time once the clock is set, from
+  its age.
 - `add(key, value, at)` queues a separate reading measured at `at` (seconds
   since 1970), for measuring often and uploading once a minute.
 - RAM queues are lost on unexpected resets. Flash persistence is opt-in
@@ -550,6 +587,7 @@ iot.onCommand("set_target", [](NextIoTCommand& command) {
 | `check_update` | — | Checks for an update now (answered before checking) |
 | `set_config` | `{"key": value}` | Saves settings, see section 12 |
 | `restart` | — | Restarts the device, only after `allowRemoteRestart()` |
+| `set_wifi` | `{"ssid": "...", "password": "..."}` | Another Wi-Fi network, back to the old one if not joined in 90 s; only after `allowRemoteWifi()` |
 | `set_ca` | `{"target": "server" \| "mqtt", ...}` | Changes the CA (from the Certificates page; see section 7) |
 
 The order of matching: your `onCommand()` handlers, then outputs, then the
@@ -767,7 +805,9 @@ Each pass, in this order (only what is due runs):
 | `onConfig(fn)` | Hear about `set_config` |
 | `setCommandPollInterval(seconds)` | HTTP(S) command polling; 0 = never |
 | `allowRemoteRestart(allow = true)` | Let `restart` restart the device |
-| `setQueueSize(readings)` | Readings kept while offline (default 50) |
+| `allowRemoteWifi(allow = true)` | Let `set_wifi` move the device to another network |
+| `switchWifi(ssid, password)` | Join another network now (restarts; back to the old one after 90 s without it) |
+| `setQueueSize(readings)` | Readings kept while offline (default 50; fewer when memory runs low) |
 | `setHeartbeatInterval(seconds)` | Heartbeat from `loop()`; 0 = off |
 | `setLogToSerial(on)` | Also print log lines |
 | `enableSerialSetup(stream = Serial)` | `nextiot ...` commands |
@@ -806,6 +846,8 @@ Each pass, in this order (only what is due runs):
 | `lastStatus()` | The last HTTP status (negative: no connection) |
 | `deviceId()` | The device ID in use |
 | `usingMqtt()`, `mqttConnected()` | MQTT configured; connected now |
+| `wifiConnected()`, `wifiSsid()`, `wifiRssi()` | Wi-Fi up; the network; its signal in dBm (0 while down) |
+| `queued()`, `outboxBytes()`, `droppedSamples()` | Readings waiting; about how much RAM they take; readings dropped |
 | `serverVerified()` | Whether a CA is in use |
 | `setupPortalOpen()` | Whether the phone setup network is open |
 | `ota()` | The update client, for `forgetPinnedKey()` |

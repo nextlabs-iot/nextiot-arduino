@@ -134,5 +134,90 @@ int main() {
   // The setup page keeps the saved password only for the saved network.
   assert(wifi("Office", "", "Office", "office-pass", true) == "Office|office-pass");
   assert(wifi("Cafe", "", "Office", "office-pass", true) == "Cafe|");
-  std::cout << "PASS: signed artifact binding, trust bootstrap, base64, packet bounds, ingestion receipts, open Wi-Fi\n";
+
+  // MQTT reconnects. When a second client uses the same ID, the broker hands
+  // it the session and closes ours seconds after every connect. Reconnecting
+  // every 5 s, with an HTTPS command request each time MQTT was down, kept
+  // loop() busy most of the time.
+  {
+    NextIoTReconnect r;
+    uint32_t now = 1000;
+    assert(r.due(now) && r.downFor(now) == 0);
+    r.attempted(now);
+    r.opened(now + 1200);
+    assert(r.downFor(now + 1300) == 0);
+    for (int i = 0; i < 3; ++i) {
+      now = r.lastAttempt + r.waitMs();
+      assert(r.due(now));
+      r.ended(now);  // taken over after a few seconds
+      assert(r.waitMs() == 5000);  // not yet: a broker restart looks the same
+      r.attempted(now);
+      r.opened(now + 1200);
+    }
+    r.ended(now + 3000);
+    assert(r.takenOver());
+    assert(r.waitMs() == 10000);  // the fourth short one doubles the wait
+    // ...up to a minute, not forever longer.
+    for (int i = 0; i < 10; ++i) {
+      r.connectedAt = 1;
+      r.ended(2);
+    }
+    assert(r.waitMs() == 60000);
+    // A connection that lasts clears it.
+    r.attempted(100000);
+    r.opened(101000);
+    r.ended(101000 + NextIoTReconnect::kShortMs);
+    assert(!r.takenOver() && r.waitMs() == 5000);
+    // Failed attempts back off too, and a connect resets that.
+    r.failed(0);
+    r.failed(0);
+    assert(r.waitMs() == 20000);
+    r.opened(200000);
+    assert(r.waitMs() == 5000);
+  }
+  {
+    // Down since the first attempt, or since the connection ended.
+    NextIoTReconnect r;
+    r.attempted(5000);
+    assert(r.downFor(5000 + 29999) == 29999);
+    r.failed(0);
+    r.attempted(40000);  // still down since 5000
+    assert(r.downFor(40000) == 35000);
+    r.opened(41000);
+    r.ended(50000);
+    assert(r.downFor(60000) == 10000);
+    // millis() wraps after 49.7 days.
+    NextIoTReconnect w;
+    w.attempted(0xFFFFF000u);
+    assert(w.downFor(0x1000u) == 0x2000u);
+    // millis() == 0 is a real time, not "never".
+    NextIoTReconnect z;
+    z.attempted(0);
+    assert(z.lastAttempt != 0 && !z.due(1000) && z.downFor(1000) == 1001);
+  }
+  // A network set on the device wins over the sketch's until the sketch
+  // names another one. Before, the sketch's always won: a network set on the
+  // phone page or over Serial was gone after the next restart.
+  assert(nextiotDeviceWifiWins(true, "print-A", "print-A"));
+  assert(!nextiotDeviceWifiWins(true, "print-B", "print-A"));  // new firmware, new network
+  assert(!nextiotDeviceWifiWins(false, "print-A", "print-A"));
+  assert(nextiotDeviceWifiWins(true, "", nullptr));             // the sketch names none
+  // set_wifi: tried for 90 s, then back to the old network.
+  assert(nextiotWifiTrial(false, false, 999999) == NextIoTWifiTrial::None);
+  assert(nextiotWifiTrial(true, false, 89999) == NextIoTWifiTrial::Waiting);
+  assert(nextiotWifiTrial(true, true, 5000) == NextIoTWifiTrial::Joined);
+  assert(nextiotWifiTrial(true, false, 90000) == NextIoTWifiTrial::GiveUp);
+  assert(nextiotValidWifi("Office", "") && nextiotValidWifi("Office", "12345678"));
+  assert(!nextiotValidWifi("", "12345678") && !nextiotValidWifi("Office", "1234567"));
+  assert(!nextiotValidWifi(std::string(33, 'n').c_str(), "") && !nextiotValidWifi("Office", std::string(64, 'p').c_str()));
+  assert(nextiotValidWifi(std::string(32, 'n').c_str(), std::string(63, 'p').c_str()));
+
+  // HTTPS takes over only after 30 s without MQTT, and only when allowed.
+  assert(!nextiotUseHttpFallback(true, false, 0));
+  assert(!nextiotUseHttpFallback(true, false, 29999));
+  assert(nextiotUseHttpFallback(true, false, 30000));
+  assert(!nextiotUseHttpFallback(true, true, 90000));
+  assert(!nextiotUseHttpFallback(false, false, 90000));
+  std::cout << "PASS: signed artifact binding, trust bootstrap, base64, packet bounds, ingestion receipts, open Wi-Fi,"
+               " MQTT reconnect pacing\n";
 }

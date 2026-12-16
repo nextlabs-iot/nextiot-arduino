@@ -94,6 +94,7 @@ class NextIoT : public NextIoTCore {
   void setCommandPollInterval(uint32_t seconds) { control_.setCommandPollInterval(seconds); }
   // Let the "restart" command restart the device (off by default).
   void allowRemoteRestart(bool allow = true) { control_.allowRemoteRestart(allow); }
+  void allowRemoteWifi(bool allow = true) { control_.allowRemoteWifi(allow); }
 
   // ---- Settings from the console ---------------------------------------------
   // The "set_config" command stores {key: value} on the device. Read them

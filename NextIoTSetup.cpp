@@ -32,7 +32,8 @@ void deletePortal(NextIoTPortal* portal) { delete portal; }
 const char* const kConnectionKeys[] = {
     NextIoTKeys::kServer, NextIoTKeys::kDeviceId, NextIoTKeys::kSecret, NextIoTKeys::kCa,
     NextIoTKeys::kCaRemote, NextIoTKeys::kMqttCa, NextIoTKeys::kMqttCaRemote,
-    NextIoTKeys::kWifiSsid, NextIoTKeys::kWifiPassword,
+    NextIoTKeys::kWifiSsid, NextIoTKeys::kWifiPassword, NextIoTKeys::kWifiSetup, NextIoTKeys::kWifiSketch,
+    NextIoTKeys::kWifiTrial, NextIoTKeys::kWifiPrevSsid, NextIoTKeys::kWifiPrevPass,
 };
 
 bool validServer(const String& url) {
@@ -170,7 +171,10 @@ void NextIoTSetup::runSerialCommand(const String& line) {
     out.print(F("  selected ")); out.println(uplink ? F("MQTT") : F("HTTP(S)"));
     if (uplink) { out.print(F("  fallback ")); out.println(uplink->fallback() ? F("HTTP(S) enabled") : F("off")); }
     out.print(F("  last sent ")); out.println(iot_.lastTransport().length() ? iot_.lastTransport() : String("not confirmed yet"));
-    out.print(F("  outbox   ")); out.println(iot_.queued());
+    out.print(F("  outbox   ")); out.print(iot_.queued());
+    out.print(F(" readings, ")); out.print(static_cast<unsigned long>((iot_.outboxBytes() + 512) / 1024));
+    out.print(F(" KB of RAM, ")); out.print(static_cast<unsigned long>(nextiotFreeHeap() / 1024)); out.println(F(" KB free"));
+    if (iot_.wifiConnected()) { out.print(F("  signal   ")); out.print(iot_.wifiRssi()); out.println(F(" dBm")); }
     out.print(F("  dropped  ")); out.println(iot_.droppedSamples());
     if (uplink && uplink->error().length()) { out.print(F("  MQTT error ")); out.println(uplink->error()); }
     if (iot_.queueError().length()) { out.print(F("  outbox error ")); out.println(iot_.queueError()); }
@@ -182,6 +186,7 @@ void NextIoTSetup::runSerialCommand(const String& line) {
     NextIoTSettings::put(NextIoTKeys::kWifiSsid, args[2]);
     if (args.size() > 3 && args[3].length()) NextIoTSettings::put(NextIoTKeys::kWifiPassword, args[3]);
     else NextIoTSettings::remove(NextIoTKeys::kWifiPassword);  // an open network
+    NextIoTSettings::put(NextIoTKeys::kWifiSetup, "1");  // wins over the sketch's network
     saved = true;
   } else if (command == "server" && args.size() == 3) {
     if (!validServer(args[2])) {
@@ -334,6 +339,7 @@ void NextIoTSetup::openPortal() {
       NextIoTSettings::put(NextIoTKeys::kWifiSsid, ssid);
       if (chosenPassword.length()) NextIoTSettings::put(NextIoTKeys::kWifiPassword, chosenPassword);
       else NextIoTSettings::remove(NextIoTKeys::kWifiPassword);
+      NextIoTSettings::put(NextIoTKeys::kWifiSetup, "1");  // wins over the sketch's network
     }
     server_->web.send(200, "text/html",
                       String(F("<!doctype html><meta name='viewport' content='width=device-width'>"

@@ -1,6 +1,6 @@
 {
   "name": "NextIoT for Arduino",
-  "version": "0.6.1",
+  "version": "0.7.0",
   "description": "Connects ESP32, ESP8266, Raspberry Pi Pico W and Arduino UNO R4 WiFi devices to NextIoT: data, dashboard controls, logs and updates over the air. Needs no other library.",
   "keywords": [
     "iot",

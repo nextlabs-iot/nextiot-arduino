@@ -27,6 +27,8 @@ SUITES = [
     ("protocol", ["protocol_test.cpp"], ["NextIoTJson.cpp"]),
     ("crypto", ["crypto_test.cpp"], ["NextIoTEd25519.cpp"]),
     ("mqtt", ["mqtt_packet_test.cpp"], []),
+    # The compact outbox (readings waiting to be sent)
+    ("outbox", ["outbox_test.cpp"], ["NextIoTOutbox.cpp", "NextIoTJson.cpp"]),
     # ESP-NOW radio codec (AES-GCM itself is checked on the device by selfTest())
     ("radio", ["radio_test.cpp"], ["NextIoTRadio.cpp"]),
     # The UNO R4's own SHA-256 (CA fingerprints)
