@@ -109,8 +109,8 @@ project (for example in `lib/`):
 platform = espressif8266
 board = nodemcuv2
 framework = arduino
-lib_deps = https://github.com/nextlabs-iot/nextiot-arduino.git#0.7.0
-; or: lib_deps = file://lib/nextiot-arduino-0.7.0.zip
+lib_deps = https://github.com/nextlabs-iot/nextiot-arduino.git#0.7.1
+; or: lib_deps = file://lib/nextiot-arduino-0.7.1.zip
 ```
 
 ESP32 needs Arduino-ESP32 3.x. PlatformIO's own `espressif32` platform still
@@ -270,11 +270,12 @@ iot.setWifi("Cafe Guest");      // same as setWifi("Cafe Guest", "")
 
 To move a device to another network from the console, opt in with
 `allowRemoteWifi()` and send the `set_wifi` command,
-`{"ssid": "Office 2", "password": "..."}`. The device saves it and restarts
-on it. If it cannot join it within 90 s it goes back to the network it had
-and logs a warning, so a mistyped password never leaves it out of reach.
-`switchWifi(ssid, password)` does the same from the sketch. Note that a
-command's value is kept in the console's command history.
+`{"ssid": "Office 2", "password": "..."}`. The device saves it and joins
+it without a restart, so readings waiting to be sent stay. If it cannot
+join it within 90 s it goes back to the network it had and logs a warning,
+so a mistyped password never leaves it out of reach.
+`switchWifi(ssid, password)` does the same from the sketch. The console
+never shows the password, and forgets it once the device has answered.
 
 `wifiRssi()` is the signal in dBm (0 while not connected).
 
@@ -806,7 +807,7 @@ Each pass, in this order (only what is due runs):
 | `setCommandPollInterval(seconds)` | HTTP(S) command polling; 0 = never |
 | `allowRemoteRestart(allow = true)` | Let `restart` restart the device |
 | `allowRemoteWifi(allow = true)` | Let `set_wifi` move the device to another network |
-| `switchWifi(ssid, password)` | Join another network now (restarts; back to the old one after 90 s without it) |
+| `switchWifi(ssid, password)` | Join another network now, without a restart (back to the old one after 90 s without it) |
 | `setQueueSize(readings)` | Readings kept while offline (default 50; fewer when memory runs low) |
 | `setHeartbeatInterval(seconds)` | Heartbeat from `loop()`; 0 = off |
 | `setLogToSerial(on)` | Also print log lines |
