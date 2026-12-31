@@ -109,8 +109,8 @@ project (for example in `lib/`):
 platform = espressif8266
 board = nodemcuv2
 framework = arduino
-lib_deps = https://github.com/nextlabs-iot/nextiot-arduino.git#0.7.1
-; or: lib_deps = file://lib/nextiot-arduino-0.7.1.zip
+lib_deps = https://github.com/nextlabs-iot/nextiot-arduino.git#0.8.1
+; or: lib_deps = file://lib/nextiot-arduino-0.8.1.zip
 ```
 
 ESP32 needs Arduino-ESP32 3.x. PlatformIO's own `espressif32` platform still
@@ -135,6 +135,7 @@ comes with the community
 | CA changes from the console | yes | yes | yes | yes |
 | Updates over the air | yes, with rollback | yes | not yet | not yet |
 | Deep sleep | yes | yes | no | no |
+| Online without Wi-Fi (`setNetworkCheck()`) | yes: Ethernet | a network on its TCP/IP stack (not tested) | a network on its TCP/IP stack (not tested) | no: connections go through the Wi-Fi chip |
 | HTTPS without a CA | encrypted, not verified | encrypted, not verified | encrypted, not verified | verified against the Wi-Fi chip's public CAs |
 | Remembers its settings in | NVS | LittleFS | LittleFS | data flash (Preferences) |
 
@@ -278,6 +279,60 @@ so a mistyped password never leaves it out of reach.
 never shows the password, and forgets it once the device has answered.
 
 `wifiRssi()` is the signal in dBm (0 while not connected).
+
+### Online without Wi-Fi: Ethernet
+
+A device online some other way, first of all an ESP32 on Ethernet, tells
+the library how to see that it is online, before `begin()`:
+
+```cpp
+#include <ETH.h>
+#include <bootloader_random.h>
+
+bool ethernetOnline() { return ETH.connected() && ETH.hasIP(); }
+
+void setup() {
+  bootloader_random_enable();   // TLS needs random numbers; see below
+  ETH.begin(ETH_PHY_LAN8720, 0, 23, 18, 5, ETH_CLOCK_GPIO17_OUT);
+  iot.setNetworkCheck(ethernetOnline);
+  iot.enableOta(nextiotFirmwareVersion(), "your-project-key");
+  iot.begin();
+}
+```
+
+The whole sketch is the **EthernetGateway** example. With a network check:
+
+- The library asks the check wherever it asked Wi-Fi: sending, the outbox,
+  logs, commands, MQTT, deep sleep and update checks. `networkConnected()`
+  is what it says; `wifiConnected()` is the same call under its older name.
+- The library never starts or configures Wi-Fi: `setWifi()` is ignored
+  (with a warning in the log), the phone setup page does not open, `set_wifi`
+  is refused and not listed, `nextiot wifi` over Serial is refused, and
+  `switchWifi()` returns `false`. The radio stays off. That is required on an
+  ESP32 that makes the Ethernet (RMII) clock itself, as on GPIO 17 above:
+  Wi-Fi running beside it breaks Ethernet (ESP32 erratum CLK-3.22).
+- `wifiRssi()` is 0, and an error says "Network is not connected" rather
+  than Wi-Fi.
+- Updates work as over Wi-Fi: the check, the download, and the first boot of
+  a new build. A build that does not get online through the check within
+  five minutes goes back to the one before.
+
+**Random numbers.** TLS needs a true random source. On an ESP32 that source
+comes with the radio; with the radio off, call `bootloader_random_enable()`
+in `setup()`, before the first connection. It uses the ADC (and I2S), so
+while it is on `analogRead()` gives no valid readings. A sketch that reads
+analog inputs turns it off around the reading:
+
+```cpp
+bootloader_random_disable();
+const int level = analogRead(34);
+bootloader_random_enable();
+```
+
+The check is called often (every `loop()`): keep it quick, without waiting
+or connecting. It may be any network the board's TCP/IP stack carries. On
+the UNO R4 WiFi every connection goes through its Wi-Fi chip, so there it
+can only be Wi-Fi.
 
 ### HTTP(S) or MQTT
 
@@ -670,7 +725,9 @@ How the device takes it:
 2. It verifies the update: the signature, then the SHA-256 of the file.
 3. It installs it, restarts and confirms the new version.
 4. On an ESP32 built with bootloader rollback enabled, an unconfirmed build
-   reaches its health timeout even without Wi-Fi and rolls back. The library
+   reaches its health timeout even without a network and rolls back. Online
+   means what it means everywhere: Wi-Fi joined, or the sketch's network
+   check (Ethernet) says so. The library
    reports rollback support only when that core option is actually enabled.
 
 The signing key is learned on the first update only over verified HTTPS and
@@ -678,6 +735,54 @@ kept: from then on only updates signed with it are installed. `setOtaKey(id,
 key)` pins it up front and is required if HTTPS is not CA-verified. Personalized
 connection examples include the configured public signing key when available.
 Wi-Fi, the secret, settings and everything in section 5 survive updates.
+
+If the connection breaks during the download, the device keeps its version
+and tries again at a later check. A NextIoT server updated after this release
+(December 2026) offers the update up to five times, waiting longer after each
+broken download; an older server does not offer it again after the first one,
+so install the version once more from the console.
+
+### With the ESP32's task watchdog
+
+An update downloads inside `loop()`, which does not return until the update
+is done. If the sketch has put its loop on the task watchdog, the library
+resets the watchdog after every piece it receives and after each longer step.
+It never turns the watchdog on or off and never changes its time.
+
+It does not reset it while it waits, so the watchdog's time has to be longer
+than the longest wait. A download gives up after 20 s without data, and one
+request on a weak link can take up to about 35 s to connect and answer. The
+core's default of 5 s is too short for that; 60 s is a safe choice:
+
+```cpp
+#include <esp_task_wdt.h>
+
+void setup() {
+  esp_task_wdt_config_t watchdog = {};
+  watchdog.timeout_ms = 60000;
+  watchdog.trigger_panic = true;       // restart the device
+  esp_task_wdt_reconfigure(&watchdog);
+  enableLoopWDT();                     // loop() is now watched
+  // ... the rest of setup()
+}
+```
+
+### Going back to an older version
+
+A device installs a build lower than its own only when both hold:
+
+- the server asks for a **rollback** (`"action": "rollback"` in its answer),
+- the device verified the server: `https://` **with a CA** (section 7). A
+  pinned signing key is not enough, and over `http://` it always refuses.
+
+Otherwise it keeps its version and `lastError()` says "OTA downgrade needs an
+explicit rollback over verified HTTPS". The signature and the SHA-256 are
+checked as for any update.
+
+**Roll back** on a rollout asks for a rollback. **Install version** with an
+older version does so only on a NextIoT server updated after this release
+(December 2026); an older server offers it as an ordinary update, which the
+device refuses.
 
 ## 15. One firmware for many devices
 
@@ -730,7 +835,8 @@ iot.enableSetupPortal("NextIoT-Setup", "12345678"); // with a password (8+ chara
 ```
 
 When the device is not set up, or cannot reach its Wi-Fi for a minute, it
-opens that Wi-Fi network. Join it from a phone; the setup page opens by
+opens that Wi-Fi network. A device online through `setNetworkCheck()` never
+opens it (its radio stays off): set it up over Serial. Join it from a phone; the setup page opens by
 itself (or browse to `http://192.168.4.1`). Fill in Wi-Fi, server, device ID,
 secret and optionally the CA, and save: the device restarts and joins your
 network. Empty fields keep what the device has. The network closes by itself
@@ -792,6 +898,7 @@ Each pass, in this order (only what is due runs):
 |---|---|
 | `NextIoT(url, deviceId, secret)` | `""` = use the value this device remembers |
 | `setWifi(ssid, password = "")` | The library joins and rejoins Wi-Fi; no password = open network |
+| `setNetworkCheck(online)` | Online through something else (Ethernet): the library asks `online()` and never starts Wi-Fi |
 | `setCACert(pem)` | Verify the server; PEM may hold several certificates |
 | `useMqtt(host, port = 8883, ca = nullptr, prefix = "nextiot/devices")` | Values and commands over MQTT |
 | `setHttpFallback(enabled)` | Explicit telemetry and command fallback; off by default |
@@ -847,7 +954,9 @@ Each pass, in this order (only what is due runs):
 | `lastStatus()` | The last HTTP status (negative: no connection) |
 | `deviceId()` | The device ID in use |
 | `usingMqtt()`, `mqttConnected()` | MQTT configured; connected now |
-| `wifiConnected()`, `wifiSsid()`, `wifiRssi()` | Wi-Fi up; the network; its signal in dBm (0 while down) |
+| `networkConnected()` | Online: Wi-Fi up, or the network check says so (`wifiConnected()` is the same) |
+| `hasNetworkCheck()` | Whether `setNetworkCheck()` was given one |
+| `wifiSsid()`, `wifiRssi()` | The Wi-Fi network; its signal in dBm (0 while down, and with a network check) |
 | `queued()`, `outboxBytes()`, `droppedSamples()` | Readings waiting; about how much RAM they take; readings dropped |
 | `serverVerified()` | Whether a CA is in use |
 | `setupPortalOpen()` | Whether the phone setup network is open |
@@ -909,7 +1018,11 @@ device.
 | `Sending too often: ...` | The server is rate-limiting this device: send less often |
 | `MQTT connection failed (state -2)` | Broker unreachable; `state 5` = ID or secret refused |
 | `Wi-Fi is not connected; ...` | Values are queued and sent later |
+| `Network is not connected: ...` | The same, on a device with `setNetworkCheck()`: the check says offline |
+| An Ethernet board sends nothing and never checks for updates | Give `setNetworkCheck()` before `begin()`: without it the library waits for Wi-Fi |
+| `setNetworkCheck() must be called before begin()` | It was called after `begin()` and changed nothing |
 | `Updates are off: ...` | `checkForUpdate()` without `enableOta()` |
+| `OTA downgrade needs an explicit rollback over verified HTTPS` | The offered build is not newer than the running one: see section 14 |
 | `The CA is not signed with this device's update key` (a `set_ca` answer) | The device pinned another update signing key: the server's key was replaced |
 | `The server could not be verified with the new CA; ...` | That CA did not sign the server's certificate; the device kept its old one |
 

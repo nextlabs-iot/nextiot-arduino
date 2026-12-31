@@ -93,6 +93,12 @@ NextIoTSetup::NextIoTSetup(NextIoTCore& iot) : iot_(iot) {
 
 
 bool NextIoTSetup::begin() {
+  if (portalEnabled_ && iot_.hasNetworkCheck()) {
+    // The phone page is a Wi-Fi network of its own, and this device keeps
+    // its radio off (see NextIoTCore::setNetworkCheck()).
+    portalEnabled_ = false;
+    iot_.log(NextIoTCore::Warn, "The phone setup page needs Wi-Fi, which this device leaves off: use the Serial setup");
+  }
   // Not set up (or set up wrongly, such as a server URL without https://),
   // or no network to join: the phone is the way to fix it.
   if (portalEnabled_ && (!iot_.ready() || (iot_.wifiManaged() && iot_.wifiSsid().length() == 0))) {
@@ -121,8 +127,9 @@ void NextIoTSetup::always() {
 
 void NextIoTSetup::serial(Stream& stream) {
   serial_ = &stream;
-  // A Wi-Fi network set over Serial is joined by the library.
-  iot_.manageWifi();
+  // A Wi-Fi network set over Serial is joined by the library (none on a
+  // device online through the sketch's network check).
+  if (!iot_.hasNetworkCheck()) iot_.manageWifi();
 }
 
 
@@ -166,15 +173,19 @@ void NextIoTSetup::runSerialCommand(const String& line) {
     out.print(F("  device   ")); out.println(NextIoTSettings::get(NextIoTKeys::kDeviceId, "(not set)"));
     out.print(F("  secret   ")); out.println(NextIoTSettings::get(NextIoTKeys::kSecret).length() ? F("(set)") : F("(not set)"));
     out.print(F("  CA       ")); out.println(iot_.caPem().length() ? F("(set: server verified)") : F("(none: encrypted, server not verified)"));
-    out.print(F("  Wi-Fi    ")); out.println(NextIoTSettings::get(NextIoTKeys::kWifiSsid, "(not set)"));
-    out.print(F("  online   ")); out.println(iot_.wifiConnected() ? F("yes") : F("no"));
+    if (iot_.hasNetworkCheck()) {
+      out.println(F("  network  the sketch's own (Wi-Fi off)"));
+    } else {
+      out.print(F("  Wi-Fi    ")); out.println(NextIoTSettings::get(NextIoTKeys::kWifiSsid, "(not set)"));
+    }
+    out.print(F("  online   ")); out.println(iot_.networkConnected() ? F("yes") : F("no"));
     out.print(F("  selected ")); out.println(uplink ? F("MQTT") : F("HTTP(S)"));
     if (uplink) { out.print(F("  fallback ")); out.println(uplink->fallback() ? F("HTTP(S) enabled") : F("off")); }
     out.print(F("  last sent ")); out.println(iot_.lastTransport().length() ? iot_.lastTransport() : String("not confirmed yet"));
     out.print(F("  outbox   ")); out.print(iot_.queued());
     out.print(F(" readings, ")); out.print(static_cast<unsigned long>((iot_.outboxBytes() + 512) / 1024));
     out.print(F(" KB of RAM, ")); out.print(static_cast<unsigned long>(nextiotFreeHeap() / 1024)); out.println(F(" KB free"));
-    if (iot_.wifiConnected()) { out.print(F("  signal   ")); out.print(iot_.wifiRssi()); out.println(F(" dBm")); }
+    if (iot_.networkConnected() && !iot_.hasNetworkCheck()) { out.print(F("  signal   ")); out.print(iot_.wifiRssi()); out.println(F(" dBm")); }
     out.print(F("  dropped  ")); out.println(iot_.droppedSamples());
     if (uplink && uplink->error().length()) { out.print(F("  MQTT error ")); out.println(uplink->error()); }
     if (iot_.queueError().length()) { out.print(F("  outbox error ")); out.println(iot_.queueError()); }
@@ -182,6 +193,8 @@ void NextIoTSetup::runSerialCommand(const String& line) {
     if (iot_.lastError().length()) {
       out.print(F("  problem  ")); out.println(iot_.lastError());
     }
+  } else if (command == "wifi" && iot_.hasNetworkCheck()) {
+    out.println(F("NextIoT: this device is online through the sketch's own network and leaves Wi-Fi off."));
   } else if (command == "wifi" && args.size() >= 3) {
     NextIoTSettings::put(NextIoTKeys::kWifiSsid, args[2]);
     if (args.size() > 3 && args[3].length()) NextIoTSettings::put(NextIoTKeys::kWifiPassword, args[3]);
@@ -215,7 +228,9 @@ void NextIoTSetup::runSerialCommand(const String& line) {
   } else {
     out.println(F("NextIoT setup commands:"));
     out.println(F("  nextiot show                      what this device has"));
-    out.println(F("  nextiot wifi \"<name>\" \"<password>\"  Wi-Fi network (no password = open network)"));
+    if (!iot_.hasNetworkCheck()) {
+      out.println(F("  nextiot wifi \"<name>\" \"<password>\"  Wi-Fi network (no password = open network)"));
+    }
     out.println(F("  nextiot server <url>              e.g. https://iot.example.org/api/v1"));
     out.println(F("  nextiot device <id> <secret>      from Devices > the device > Credentials"));
     out.println(F("  nextiot ca                        then paste the CA certificate"));
@@ -246,13 +261,13 @@ void NextIoTSetup::portal(const char* apName, const char* apPassword) {
   // A WPA2 password needs 8 characters; a shorter one would stop the network
   // from starting, so it is left open instead.
   portalPassword_ = apPassword && strlen(apPassword) >= 8 ? apPassword : "";
-  iot_.manageWifi();
+  if (!iot_.hasNetworkCheck()) iot_.manageWifi();
 }
 
 
 void NextIoTSetup::openPortal() {
 #if NEXTIOT_HAS_PORTAL
-  if (portalOpen_) return;
+  if (portalOpen_ || iot_.hasNetworkCheck()) return;
   portalTriedAt_ = nextiotStamp(millis());
   WiFi.mode(WIFI_AP_STA);
   // A password shorter than 8 characters, or a radio that will not start an
@@ -363,7 +378,7 @@ void NextIoTSetup::handlePortal() {
   server_->dns.processNextRequest();
   server_->web.handleClient();
   // Wi-Fi came back and the device is set up: close the network again.
-  if (iot_.ready() && iot_.wifiConnected()) {
+  if (iot_.ready() && iot_.networkConnected()) {
     server_->web.stop();
     server_->dns.stop();
     server_.reset();
